@@ -1,0 +1,18 @@
+frame_mode: relative_start
+
+waypoints_m:
+  - [0.0, 0.0]
+  - [2.0, 0.0]
+  - [2.0, 2.0]
+  - [0.0, 2.0]
+  - [0.0, 0.0]
+
+control:
+  k_linear: 0.45
+  k_angular: 1.5
+  max_linear_speed: 0.10
+  max_angular_speed: 0.70
+  goal_tolerance: 0.08
+  yaw_tolerance: 0.25
+  control_frequency: 20.0
+  waypoint_pause_sec: 0.5

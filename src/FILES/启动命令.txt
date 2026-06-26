@@ -1,0 +1,42 @@
+小车启动正方形行走测试
+cd ~/turtlebot3_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+ros2 run patrol_pkg simple_waypoint_follower
+
+小车持续发0速度指令：
+ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.0, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}"
+
+小车启动时车头方向约等于 +x
+小车左侧约等于 +y
+逆时针旋转是正角速度 angular.z
+
+若有修改后需要重编译：
+cd ~/turtlebot3_ws
+source /opt/ros/humble/setup.bash
+colcon build --packages-select patrol_pkg --symlink-install
+source install/setup.bash
+
+小车真实航点不同路线测试：
+cd ~/turtlebot3_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+ros2 run patrol_pkg simple_waypoint_follower --ros-args \
+  -p waypoint_file:=/home/bit/turtlebot3_ws/src/patrol_pkg/config/tb3_1_2m_waypoints.yaml
+
+
+=========================多车协同==================================================
+
+# tb3_1 的树莓派（192.168.31.30）
+ros2 launch turtlebot3_bringup robot.launch.py namespace:=tb3_1
+# tb3_2 的树莓派192.168.31.165
+ros2 launch turtlebot3_bringup robot.launch.py namespace:=tb3_2
+# tb3_3 的树莓派（Waffle）192.168.31.10
+ros2 launch turtlebot3_bringup robot.launch.py namespace:=tb3_3
+
+
+PC端一键启动三车跟踪：
+cd ~/turtlebot3_ws
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+ros2 launch patrol_pkg three_tb3_follow.launch.py

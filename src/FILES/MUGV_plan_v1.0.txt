@@ -1,0 +1,708 @@
+三车 TurtleBot3 多无人车航点跟踪实验方案计划大纲
+版本：V1.0
+实验目标：给定 MAPPO 算法输出的三车离散网格轨迹，将其转换为 TurtleBot3 实物可执行的航点序列，由 1 台 PC 同时控制 2 台 Burger + 1 台 Waffle 完成简单 P 控制航点跟踪实验。
+
+
+============================================================
+一、实验总目标
+============================================================
+
+1. 总体目标
+   在真实实验场地中，使用 1 台本地 PC 通过 ROS2 Humble 同时控制 3 台 TurtleBot3：
+   - tb3_1：TurtleBot3 Burger
+   - tb3_2：TurtleBot3 Burger
+   - tb3_3：TurtleBot3 Waffle
+
+   三台车分别接收由 MAPPO 算法测试轨迹生成的 waypoint YAML 文件，并使用简单 P 控制完成航点跟踪。
+
+2. 本阶段不做的内容
+   - 不做 SLAM 建图
+   - 不做雷达避障
+   - 不做相机感知
+   - 不做 Nav2
+   - 不做动态避障
+   - 不做在线 MAIPP 决策
+   - 不做真实高斯场采样
+
+3. 本阶段只验证的内容
+   - PC 与多台 TurtleBot3 的 ROS2 通信是否稳定
+   - 每台车是否能正确接收 /cmd_vel 并反馈 /odom
+   - 给定离散网格航点是否能转换成真实 2m × 2m 场地航点
+   - 简单 P 控制是否能完成多车航点跟踪
+   - 三车同时运行时 topic、namespace、日志记录是否清晰可控
+
+4. 最终验收结果
+   - 三车能够按照各自航点序列完成路径跟踪
+   - 能记录每台车的 /odom 数据
+   - 能画出三车实际轨迹与目标航点轨迹对比图
+   - 能保存 rosbag 和实验视频
+   - 能形成后续接入 MAIPP 在线规划的基础工程框架
+
+
+============================================================
+二、硬件与软件准备
+============================================================
+
+1. 硬件清单
+   - 本地 PC × 1
+   - TurtleBot3 Burger × 2
+   - TurtleBot3 Waffle × 1
+   - 路由器或稳定 WiFi 热点 × 1
+   - 电池、充电器、Type-C/USB 线、网线备用
+   - 2m × 2m 实验场地
+   - 地面胶带或标记点，用于标记实验区域边界和初始位置
+
+2. 系统版本要求
+   - PC！！！！重要：Ubuntu 22.04 + ROS2 Humble + 远程控制软件MobaXterm + Clash Verge梯子 + Vscode + turtlebot3相关包依赖(https://emanual.robotis.com/docs/en/platform/turtlebot3/quick-start/#pc-setup)
+   - tb3_1：Ubuntu 22.04 + ROS2 Humble
+   - tb3_2：Ubuntu 22.04 + ROS2 Humble
+   - tb3_3：Ubuntu 22.04 + ROS2 Humble
+
+3. ROS2 版本要求
+   - PC 和三台车必须统一使用 ROS2 Humble
+   - 不建议混用 Foxy、Galactic、Iron、Jazzy 等版本
+
+4. 网络要求
+   - PC、tb3_1、tb3_2、tb3_3 必须连接同一个 WiFi / LAN
+   - 四台设备必须能够互相 ping 通
+   - 建议通过路由器 DHCP Reservation 固定每台车 IP
+   - 如果不能固定 IP，可以至少设置清晰的 hostname
+
+5. 推荐设备命名
+   - PC：maipp-pc
+   - Burger 1：tb3-1
+   - Burger 2：tb3-2
+   - Waffle：tb3-3
+
+6. 推荐 IP 规划
+   - PC：192.168.1.100
+   - tb3_1：192.168.1.101
+   - tb3_2：192.168.1.102
+   - tb3_3：192.168.1.103
+
+7. 统一环境变量
+   PC 与三台 TurtleBot3 均设置：
+   - export ROS_DOMAIN_ID=30
+
+   tb3_1 和 tb3_2 设置：
+   - export TURTLEBOT3_MODEL=burger
+
+   tb3_3 设置：
+   - export TURTLEBOT3_MODEL=waffle
+
+8. 基础通信验证命令
+   - ros2 topic list
+   - ros2 topic echo /odom
+   - ros2 topic echo /cmd_vel
+   - ros2 node list
+   - ros2 run teleop_twist_keyboard teleop_twist_keyboard
+
+
+============================================================
+三、坐标系与地图映射方案
+============================================================
+
+1. 算法地图
+   MAPPO 原始轨迹来自离散网格地图。
+
+   当前 CSV 中 agent 轨迹坐标范围包含 0 到 30，因此本实验先按照：
+   - grid_x, grid_y ∈ [0, 30]
+   - 共 31 个离散坐标点
+   - 对应真实 2m × 2m 实验区域
+
+   注意：
+   虽然通常称为 30 × 30 地图，但 CSV 中出现了坐标 30，因此工程实现时应按 0~31 的离散坐标点处理，而不是严格 0~29。否则会出现边界点越界问题。
+
+2. 真实实验区域
+   - 场地大小：2m × 2m
+   - 地图的左下角作为算法 map 坐标原点
+
+3. 网格到真实坐标映射
+   - grid step = 0.1m
+   - 算法每次动作移动 2 个 grid
+   - 实际对应移动距离 = 0.2m
+
+   坐标转换：
+   - world_x = -1.5 + grid_x × 0.1
+   - world_y = -1.5 + grid_y × 0.1
+
+4. 初始位置策略
+   - 第一阶段不使用随机初始位置
+   - 三台车全部人工放置在 CSV 记录的初始 grid 位置
+   - 启动控制程序时读取每台车当前 /odom
+   - 使用 odom_start 与 map_start 建立偏移关系
+   - 不强行重置底层 odom
+
+5. map 坐标与 odom 坐标转换
+   对每台车单独建立：
+   - map_start = grid_to_world(init_grid)
+   - odom_start = 程序启动时该车当前 odom
+
+   目标点转换：
+   - target_odom_x = odom_start_x + (target_map_x - map_start_x)
+   - target_odom_y = odom_start_y + (target_map_y - map_start_y)
+
+   控制器实际追踪的是 odom 坐标下的 target_odom。
+
+
+============================================================
+四、基于 CSV 的三车初始位置与轨迹基准
+============================================================
+
+1. CSV 基本信息
+   - episode：2
+   - map_id：map_103
+   - agent 数量：3
+   - 每个 agent 轨迹长度：21 个 waypoint
+   - waypoint_index：0 到 20
+   - is_start=1 表示初始点
+
+2. 三车对应关系
+   - agent 1 → tb3_1 → TurtleBot3 Burger
+   - agent 2 → tb3_2 → TurtleBot3 Burger
+   - agent 3 → tb3_3 → TurtleBot3 Waffle
+
+3. 初始 grid 位置
+   - tb3_1 / agent 1：grid = [20, 28]
+   - tb3_2 / agent 2：grid = [12, 0]
+   - tb3_3 / agent 3：grid = [30, 1]
+
+4. 初始真实 map 位置
+   使用 world_x = -1.5 + grid_x × 0.1
+   使用 world_y = -1.5 + grid_y × 0.1
+
+   - tb3_1：grid [20, 28] → map [0.5, 1.3]
+   - tb3_2：grid [12, 0]  → map [-0.3, -1.5]
+   - tb3_3：grid [30, 1]  → map [1.5, -1.4]
+
+5. 三车 YAML 航点基准
+
+   tb3_1:
+     init_grid: [20, 28]
+     waypoints_grid:
+       - [20, 28]
+       - [18, 26]
+       - [16, 26]
+       - [14, 28]
+       - [12, 30]
+       - [10, 28]
+       - [8, 30]
+       - [6, 28]
+       - [4, 30]
+       - [2, 28]
+       - [4, 26]
+       - [6, 24]
+       - [8, 22]
+       - [10, 20]
+       - [12, 18]
+       - [14, 16]
+       - [16, 18]
+       - [18, 18]
+       - [20, 20]
+       - [18, 22]
+       - [16, 20]
+
+   tb3_2:
+     init_grid: [12, 0]
+     waypoints_grid:
+       - [12, 0]
+       - [10, 2]
+       - [8, 4]
+       - [6, 6]
+       - [4, 8]
+       - [2, 10]
+       - [0, 12]
+       - [2, 14]
+       - [4, 12]
+       - [6, 12]
+       - [8, 10]
+       - [10, 10]
+       - [12, 8]
+       - [14, 8]
+       - [16, 6]
+       - [18, 6]
+       - [20, 4]
+       - [22, 4]
+       - [24, 4]
+       - [26, 4]
+       - [28, 4]
+
+   tb3_3:
+     init_grid: [30, 1]
+     waypoints_grid:
+       - [30, 1]
+       - [28, 3]
+       - [26, 5]
+       - [24, 7]
+       - [22, 9]
+       - [20, 11]
+       - [22, 13]
+       - [24, 15]
+       - [26, 17]
+       - [28, 19]
+       - [26, 21]
+       - [28, 23]
+       - [30, 25]
+       - [28, 27]
+       - [26, 27]
+       - [24, 29]
+       - [22, 29]
+       - [20, 29]
+       - [18, 29]
+       - [16, 29]
+       - [18, 27]
+
+
+============================================================
+五、软件工程结构规划
+============================================================
+
+1. 推荐工作空间
+   maipp_tb3_ws/
+
+2. 推荐 ROS2 package
+   maipp_tb3_waypoint/
+
+3. 推荐目录结构
+   maipp_tb3_ws/
+     src/
+       maipp_tb3_waypoint/
+         package.xml
+         setup.py
+         resource/
+         maipp_tb3_waypoint/
+           waypoint_follower.py
+           multi_robot_launcher.py
+           trajectory_logger.py
+           utils_grid_map.py
+         config/
+           tb3_1_waypoints.yaml
+           tb3_2_waypoints.yaml
+           tb3_3_waypoints.yaml
+           three_robot_waypoints.yaml
+           control_params.yaml
+         launch/
+           tb3_1_follow.launch.py
+           tb3_2_follow.launch.py
+           tb3_3_follow.launch.py
+           three_tb3_follow.launch.py
+         scripts/
+           csv_to_yaml.py
+           plot_trajectory.py
+
+4. 核心节点
+   waypoint_follower.py:
+     功能：
+     - 读取 YAML 航点
+     - 订阅对应机器人 /odom
+     - 将 grid waypoint 转换为 map waypoint
+     - 将 map waypoint 转换为 odom waypoint
+     - 使用 P 控制发布 /cmd_vel
+     - 到达当前航点后切换下一个航点
+     - 全部完成后发布 0 速度
+
+   trajectory_logger.py:
+     功能：
+     - 订阅每台车 /odom
+     - 记录实际轨迹
+     - 保存为 CSV
+     - 后续用于画图和误差分析
+
+   csv_to_yaml.py:
+     功能：
+     - 将 MAPPO 输出 CSV 转为三车 YAML 文件
+     - 保留 init_grid 和 waypoints_grid
+
+
+============================================================
+六、控制方案
+============================================================
+
+1. 控制方式
+   第一阶段使用简单 P 控制，不使用 PID，不使用 Nav2。
+
+2. 控制输入
+   - 当前 odom 位姿：x, y, yaw
+   - 当前目标 odom 航点：goal_x, goal_y
+
+3. 控制输出
+   - geometry_msgs/Twist
+   - linear.x
+   - angular.z
+
+4. 控制律
+   - distance = sqrt((goal_x - x)^2 + (goal_y - y)^2)
+   - target_yaw = atan2(goal_y - y, goal_x - x)
+   - yaw_error = normalize_angle(target_yaw - yaw)
+
+   若角度误差较大：
+   - v = 0
+   - w = k_angular × yaw_error
+
+   若角度基本对准：
+   - v = k_linear × distance
+   - w = k_angular × yaw_error
+
+5. 推荐初始参数
+   control:
+     k_linear: 0.5
+     k_angular: 1.5
+     max_linear_speed: 0.10
+     max_angular_speed: 0.70
+     goal_tolerance: 0.12
+     yaw_tolerance: 0.25
+     control_frequency: 20.0
+
+6. 安全限制
+   - Burger 最大线速度建议不超过 0.10~0.12 m/s
+   - Waffle 第一版也不建议超过 0.12 m/s
+   - 每次程序退出必须发布零速度
+   - 三车同时运行前必须单车测试通过
+   - 第一版不做避障，因此路径交叉处必须人工观察
+
+
+============================================================
+七、分阶段实施计划
+============================================================
+
+------------------------------------------------------------
+阶段 A：两位同学一起跑通单车 tb3_1
+------------------------------------------------------------
+
+目标：
+   使用 PC 控制第一台 Burger，也就是 tb3_1，完成单车航点跟踪。
+
+参与人员：
+   - 两位同学共同完成
+   - 不分车，先共同把第一台车跑通
+
+主要任务：
+   1. 检查 tb3_1 系统版本：Ubuntu 22.04
+   2. 检查 tb3_1 ROS2 版本：Humble
+   3. 配置 tb3_1 WiFi
+   4. 建议固定 tb3_1 IP 或确认 hostname 可用
+   5. PC 与 tb3_1 互相 ping 通
+   6. PC 和 tb3_1 均设置 ROS_DOMAIN_ID=30
+   7. tb3_1 设置 TURTLEBOT3_MODEL=burger
+   8. tb3_1 启动 turtlebot3_bringup robot.launch.py
+   9. PC 端 ros2 topic list 能看到 /odom 和 /cmd_vel
+   10. PC 端使用 teleop 测试 tb3_1 能否运动
+   11. PC 端运行 waypoint_follower.py
+   12. 使用 tb3_1 的简化测试航点先跑一个小正方形
+   13. 再使用 agent 1 的完整 MAPPO 航点运行
+   14. 保存视频和 odom 记录
+
+阶段 A 验收标准：
+   - tb3_1 能被 PC 远程控制
+   - tb3_1 能发布 /odom
+   - tb3_1 能接收 /cmd_vel
+   - tb3_1 能完成给定 YAML 航点
+   - 程序结束后 tb3_1 自动停止
+
+
+------------------------------------------------------------
+阶段 B：扩展到第二台 Burger，即 tb3_2
+------------------------------------------------------------
+
+目标：
+   在阶段 A 成功的基础上，复制流程到第二台 Burger，也就是 tb3_2。
+
+主要任务：
+   1. 检查 tb3_2 系统版本：Ubuntu 22.04
+   2. 检查 tb3_2 ROS2 版本：Humble
+   3. 配置 tb3_2 WiFi
+   4. 建议固定 tb3_2 IP 或确认 hostname 可用
+   5. PC 与 tb3_2 互相 ping 通
+   6. PC 和 tb3_2 均设置 ROS_DOMAIN_ID=30
+   7. tb3_2 设置 TURTLEBOT3_MODEL=burger
+   8. tb3_2 启动 turtlebot3_bringup robot.launch.py
+   9. PC 端确认能看到 tb3_2 的 /odom 和 /cmd_vel
+   10. 单独使用 teleop 控制 tb3_2
+   11. 单独运行 tb3_2 的 waypoint_follower.py
+   12. 先跑简化航点
+   13. 再运行 agent 2 的完整 MAPPO 航点
+   14. 保存视频和 odom 记录
+
+阶段 B 关键修改：
+   - 不能再假设只有一台车
+   - 开始引入 namespace 规划
+   - tb3_1 使用 /tb3_1/odom 和 /tb3_1/cmd_vel
+   - tb3_2 使用 /tb3_2/odom 和 /tb3_2/cmd_vel
+
+阶段 B 验收标准：
+   - tb3_1 和 tb3_2 均可单独运行
+   - 两车 topic 命名可区分
+   - 两车分别能完成自己的航点跟踪
+   - 两车不会互相接收到对方的 cmd_vel
+
+
+------------------------------------------------------------
+阶段 C：扩展到第三台 Waffle，即 tb3_3
+------------------------------------------------------------
+
+目标：
+   在两台 Burger 跑通后，加入 Waffle，形成三车系统。
+
+主要任务：
+   1. 检查 tb3_3 系统版本：Ubuntu 22.04
+   2. 检查 tb3_3 ROS2 版本：Humble
+   3. 配置 tb3_3 WiFi
+   4. 建议固定 tb3_3 IP 或确认 hostname 可用
+   5. PC 与 tb3_3 互相 ping 通
+   6. PC 和 tb3_3 均设置 ROS_DOMAIN_ID=30
+   7. tb3_3 设置 TURTLEBOT3_MODEL=waffle
+   8. tb3_3 启动 turtlebot3_bringup robot.launch.py
+   9. PC 端确认能看到 tb3_3 的 /odom 和 /cmd_vel
+   10. 单独使用 teleop 控制 tb3_3
+   11. 单独运行 tb3_3 的 waypoint_follower.py
+   12. 先跑简化航点
+   13. 再运行 agent 3 的完整 MAPPO 航点
+   14. 保存视频和 odom 记录
+
+阶段 C 关键修改：
+   - tb3_3 是 Waffle，不是 Burger
+   - TURTLEBOT3_MODEL 必须设置为 waffle
+   - 控制参数初始可以与 Burger 保持一致
+   - 若 Waffle 运动响应不同，再单独调整 max_linear_speed、k_linear、k_angular
+
+阶段 C 验收标准：
+   - tb3_3 可单独运行
+   - tb3_3 能完成 agent 3 的航点跟踪
+   - 三台车都能被 PC 单独控制
+   - 三台车 topic 命名全部区分清楚
+
+
+------------------------------------------------------------
+阶段 D：PC 同时控制 tb3_1 + tb3_2 双车运行
+------------------------------------------------------------
+
+目标：
+   在三车同时运行前，先验证双车并行控制。
+
+主要任务：
+   1. 同时启动 tb3_1 和 tb3_2 的 bringup
+   2. PC 端确认 /tb3_1/odom 和 /tb3_2/odom 均正常
+   3. PC 端分别启动两个 waypoint_follower
+   4. tb3_1 跟踪 agent 1 航点
+   5. tb3_2 跟踪 agent 2 航点
+   6. 记录两车 odom
+   7. 保存双车运行视频
+
+阶段 D 验收标准：
+   - 两车可以同时运动
+   - 两车速度指令互不干扰
+   - 两车均能完成各自路径
+   - 能画出双车实际轨迹
+
+
+------------------------------------------------------------
+阶段 E：PC 同时控制 tb3_1 + tb3_2 + tb3_3 三车运行
+------------------------------------------------------------
+
+目标：
+   实现最终三车航点跟踪工程验证。
+
+主要任务：
+   1. 同时启动三台车 bringup
+   2. PC 端确认三个 odom topic 均正常
+   3. PC 端启动 three_tb3_follow.launch.py
+   4. tb3_1 执行 agent 1 航点
+   5. tb3_2 执行 agent 2 航点
+   6. tb3_3 执行 agent 3 航点
+   7. trajectory_logger 同时记录三车轨迹
+   8. 保存 rosbag
+   9. 保存实验视频
+   10. 画出目标轨迹与实际轨迹对比图
+
+阶段 E 验收标准：
+   - 三车均完成自己的 waypoint list
+   - 三车最后自动停止
+   - 三车 topic 无冲突
+   - 三车轨迹记录完整
+   - 实验结果可复现
+
+
+============================================================
+八、命名与 topic 规范
+============================================================
+
+1. 机器人命名
+   - tb3_1：Burger，对应 agent 1
+   - tb3_2：Burger，对应 agent 2
+   - tb3_3：Waffle，对应 agent 3
+
+2. 推荐 topic
+   tb3_1:
+     - /tb3_1/odom
+     - /tb3_1/cmd_vel
+     - /tb3_1/path
+
+   tb3_2:
+     - /tb3_2/odom
+     - /tb3_2/cmd_vel
+     - /tb3_2/path
+
+   tb3_3:
+     - /tb3_3/odom
+     - /tb3_3/cmd_vel
+     - /tb3_3/path
+
+3. 推荐 launch 文件
+   - tb3_1_follow.launch.py
+   - tb3_2_follow.launch.py
+   - tb3_3_follow.launch.py
+   - two_tb3_follow.launch.py
+   - three_tb3_follow.launch.py
+
+4. 推荐 YAML 文件
+   - tb3_1_waypoints.yaml
+   - tb3_2_waypoints.yaml
+   - tb3_3_waypoints.yaml
+   - three_robot_waypoints.yaml
+
+
+============================================================
+九、实验记录与结果输出
+============================================================
+
+1. 每次实验必须记录
+   - 日期
+   - 场地
+   - 参与人员
+   - 车辆编号
+   - 电池状态
+   - WiFi 状态
+   - 是否固定 IP
+   - ROS_DOMAIN_ID
+   - TurtleBot3 型号
+   - 使用的 YAML 文件
+   - 控制参数
+   - 是否完成路径
+   - 是否出现碰撞/失控/通信中断
+
+2. 数据记录
+   - /tb3_1/odom
+   - /tb3_2/odom
+   - /tb3_3/odom
+   - /tb3_1/cmd_vel
+   - /tb3_2/cmd_vel
+   - /tb3_3/cmd_vel
+
+3. 图表输出
+   - 三车目标航点轨迹图
+   - 三车实际 odom 轨迹图
+   - 目标轨迹与实际轨迹对比图
+   - 每台车到航点的距离误差曲线
+   - 每台车航点完成时间统计
+
+4. 视频输出
+   - 单车 tb3_1 测试视频
+   - 单车 tb3_2 测试视频
+   - 单车 tb3_3 测试视频
+   - 双车并行测试视频
+   - 三车并行测试视频
+
+
+============================================================
+十、风险点与注意事项
+============================================================
+
+1. ROS2 通信风险
+   - PC 和三台车必须处于同一网段
+   - ROS_DOMAIN_ID 必须一致
+   - 如果 topic 看不到，优先检查 WiFi、IP、ping、ROS_DOMAIN_ID
+
+2. namespace 风险
+   - 多车同时运行时，必须区分 /tb3_1、/tb3_2、/tb3_3
+   - 禁止三台车共用同一个 /cmd_vel
+   - 禁止三台车共用同一个 /odom
+
+3. odom 漂移风险
+   - 本阶段只做短距离航点跟踪
+   - 不进行长时间大范围运行
+   - 每次实验前重新摆放初始位置并重新启动 follower
+
+4. 初始位置风险
+   - 初始位置不随机
+   - 按 CSV 初始点对应的地面位置人工摆放
+   - 若场地边界不够，应整体平移或缩放路径，但必须同步修改 grid_to_world 参数
+
+5. 控制风险
+   - 第一版速度必须慢
+   - 每次实验有人在旁边准备急停
+   - 程序异常退出时必须发布零速度
+   - 三车路径交叉处需要人工观察
+
+6. Waffle 与 Burger 差异
+   - Waffle 体积更大
+   - 转弯半径和惯性可能与 Burger 不同
+   - 三车同时运行时要给 Waffle 留出更大安全距离
+   - 必要时单独降低 tb3_3 的 max_linear_speed
+
+
+============================================================
+十一、阶段性成果清单
+============================================================
+
+阶段 A 成果：
+   - tb3_1 单车通信成功
+   - tb3_1 单车 P 控制航点跟踪成功
+   - tb3_1 视频与 odom 数据
+
+阶段 B 成果：
+   - tb3_2 单车通信成功
+   - tb3_2 单车 P 控制航点跟踪成功
+   - tb3_1 与 tb3_2 namespace 规范确定
+
+阶段 C 成果：
+   - tb3_3 Waffle 单车通信成功
+   - tb3_3 单车 P 控制航点跟踪成功
+   - 三台车均可被 PC 单独控制
+
+阶段 D 成果：
+   - tb3_1 + tb3_2 双车同时运行成功
+   - 双车轨迹记录成功
+
+阶段 E 成果：
+   - tb3_1 + tb3_2 + tb3_3 三车同时运行成功
+   - 三车轨迹记录成功
+   - 三车实验视频、rosbag、轨迹图完整保存
+
+
+============================================================
+十二、后续与 MAIPP 正式系统的衔接
+============================================================
+
+1. 当前阶段输入
+   - 手动 YAML 航点
+   - 来源于 MAPPO 测试 CSV
+
+2. 下一阶段输入
+   - MAIPP 算法在线输出 waypoint
+   - 每个 decision step 输出三个 agent 的下一步 grid action
+
+3. 当前阶段输出
+   - 三车可执行航点跟踪能力
+
+4. 下一阶段扩展
+   - 加入虚拟高斯场 field_server
+   - 加入虚拟传感器 measurement
+   - 加入 GP belief update
+   - 加入在线 MAIPP planner
+   - 将 MAIPP 输出的 next grid action 实时转换为 TurtleBot3 goal
+   - 形成完整闭环：
+     field measurement → GP update → MAIPP action → waypoint tracking → odom feedback
+
+
+============================================================
+十三、当前最小可执行目标
+============================================================
+
+最小目标：
+   两位同学先共同跑通 tb3_1 单车，使其按照 agent 1 的 YAML 航点完成 P 控制跟踪。
+
+中期目标：
+   复制流程到 tb3_2 和 tb3_3，使三台车均可单独完成航点跟踪。
+
+最终目标：
+   由 1 台 PC 同时控制 tb3_1、tb3_2、tb3_3，三台车分别执行 agent 1、agent 2、agent 3 的 MAPPO 测试轨迹，实现三车多无人车路径跟踪工程验证。
