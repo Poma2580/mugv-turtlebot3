@@ -1,42 +1,26 @@
-小车启动正方形行走测试
-cd ~/turtlebot3_ws
+三车离线连续轨迹跟踪
+完整配置和坐标约定见仓库根目录 README.md。
+
+在 PC 的工作区根目录构建：
+conda deactivate
+which python3
+# 应为 /usr/bin/python3
 source /opt/ros/humble/setup.bash
-source install/setup.bash
-ros2 run patrol_pkg simple_waypoint_follower
-
-小车持续发0速度指令：
-ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.0, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}"
-
-小车启动时车头方向约等于 +x
-小车左侧约等于 +y
-逆时针旋转是正角速度 angular.z
-
-若有修改后需要重编译：
-cd ~/turtlebot3_ws
-source /opt/ros/humble/setup.bash
-colcon build --packages-select patrol_pkg --symlink-install
+colcon build --packages-up-to patrol_pkg --symlink-install
 source install/setup.bash
 
-小车真实航点不同路线测试：
-cd ~/turtlebot3_ws
-source /opt/ros/humble/setup.bash
-source install/setup.bash
-ros2 run patrol_pkg simple_waypoint_follower --ros-args \
-  -p waypoint_file:=/home/bit/turtlebot3_ws/src/patrol_pkg/config/tb3_1_2m_waypoints.yaml
-
-
-=========================多车协同==================================================
-
-# tb3_1 的树莓派（192.168.31.30）
+实车：
+# 分别在三台车上运行对应的一行，PC 与小车使用相同 ROS_DOMAIN_ID。
 ros2 launch turtlebot3_bringup robot.launch.py namespace:=tb3_1
-# tb3_2 的树莓派192.168.31.165
 ros2 launch turtlebot3_bringup robot.launch.py namespace:=tb3_2
-# tb3_3 的树莓派（Waffle）192.168.31.10
 ros2 launch turtlebot3_bringup robot.launch.py namespace:=tb3_3
 
+# 在 PC 确认三台车的里程计都在发布后启动跟踪。
+ros2 launch patrol_pkg three_tb3_offline.launch.py
 
-PC端一键启动三车跟踪：
-cd ~/turtlebot3_ws
-source /opt/ros/humble/setup.bash
-source install/setup.bash
-ros2 launch patrol_pkg three_tb3_follow.launch.py
+Gazebo：
+# 两个终端均加载 ROS 2 和工作区环境，并设置同一个独立 ROS_DOMAIN_ID。
+# 终端 A
+ROS_LOCALHOST_ONLY=1 ros2 launch patrol_pkg three_tb3_gazebo.launch.py
+# 终端 B
+ROS_LOCALHOST_ONLY=1 ros2 launch patrol_pkg three_tb3_offline.launch.py use_sim_time:=true start_rviz:=true

@@ -14,12 +14,13 @@ setup(
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/config', glob('config/*.yaml')),
         ('share/' + package_name + '/launch', glob('launch/*.launch.py')),
+        ('share/' + package_name + '/rviz', glob('rviz/*.rviz')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
     maintainer='bit',
     maintainer_email='2357359216@qq.com',
-    description='TODO: Package description',
+    description='Offline continuous trajectory tracking for three TurtleBot3 robots.',
     license='TODO: License declaration',
     extras_require={
         'test': [
@@ -28,9 +29,9 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'patrol_node = patrol_pkg.patrol_node:main',
-            'patrol_node_2 = patrol_pkg.patrol_node_2:main',
-            'simple_waypoint_follower = patrol_pkg.simple_waypoint_follower:main',
+            'offline_waypoint_server = patrol_pkg.offline_waypoint_server:main',
+            'offline_trajectory_builder = patrol_pkg.offline_trajectory_builder:main',
+            'decoupling_waypoint_follower = patrol_pkg.decoupling_waypoint_follower:main',
         ],
     },
 )

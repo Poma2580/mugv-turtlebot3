@@ -9,6 +9,8 @@ src/*
 !src/FILES/**
 !src/patrol_pkg/
 !src/patrol_pkg/**
+!src/robot_interfaces/
+!src/robot_interfaces/**
 
 **/__pycache__/
 **/*.pyc

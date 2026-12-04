@@ -1,0 +1,47 @@
+frame_mode: relative_start
+
+map:
+  origin: lower_left
+  x_axis: right
+  y_axis: up
+  source_grid_size_x: 40
+  source_grid_size_y: 30
+  field_size_m_x: 4.0
+  field_size_m_y: 3.0
+  scale_m_per_grid: 0.1000000
+  init_grid: [20, 28]
+  initial_world_position_m: [2.000000, 2.800000]
+  initial_heading_rad: -2.356194
+  initial_heading_deg: -135.0
+
+waypoints_m:
+  - [0.000000, 0.000000]
+  - [-0.200000, -0.200000]
+  - [-0.400000, -0.200000]
+  - [-0.600000, 0.000000]
+  - [-0.800000, 0.200000]
+  - [-1.000000, 0.000000]
+  - [-1.200000, 0.200000]
+  - [-1.400000, 0.000000]
+  - [-1.200000, -0.200000]
+  - [-1.000000, -0.400000]
+  - [-0.800000, -0.600000]
+  - [-0.600000, -0.800000]
+  - [-0.400000, -1.000000]
+  - [-0.200000, -1.200000]
+  - [0.000000, -1.400000]
+  - [0.200000, -1.200000]
+  - [0.400000, -1.000000]
+  - [0.600000, -0.800000]
+  - [0.400000, -0.600000]
+  - [0.200000, -0.800000]
+  - [0.000000, -1.000000]
+
+control:
+  k_linear: 0.45
+  k_angular: 1.5
+  max_linear_speed: 0.20
+  max_angular_speed: 2.0
+  goal_tolerance: 0.03
+  control_frequency: 20.0
+  waypoint_pause_sec: 0.0
